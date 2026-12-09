@@ -157,19 +157,24 @@ module.exports = async (req, res) => {
     const { userId, userMessage, displayName } = body || {};
     if (!userId || !userMessage) return res.status(400).json({ error: 'missing fields' });
 
-    // Fetch knowledge base + generate AI draft in parallel with profile fetch
-    const [knowledgeBase, profile] = await Promise.all([
-      getKnowledgeBase(redis),
-      getLineProfile(userId)
-    ]);
+    const key = `conv:${userId}`;
 
-    const rawDraft = await generateAIDraft(userMessage, knowledgeBase);
+    // Fetch knowledge base, LINE profile and existing conversation in parallel
+    const [knowledgeBase, profile, prevRaw] = await Promise.all([
+      getKnowledgeBase(redis),
+      getLineProfile(userId),
+      redis.get(key)
+    ]);
+    const prevConv = prevRaw ? JSON.parse(prevRaw) : null;
+
+    // Earlier messages give the draft context; the new one is passed separately
+    const rawDraft = await generateAIDraft(userMessage, knowledgeBase, prevConv?.messages);
     const aiDraft = (rawDraft || '').replace(/^\*{1,3}\s*/gm, '').replace(/\*{1,3}$/gm, '').trim();
 
     const name = profile?.displayName || displayName || 'ลูกค้า';
     const picture = profile?.pictureUrl || null;
 
-    const existing = prevConv || { {
+    const existing = prevConv || {
       userId, displayName: name, pictureUrl: picture,
       messages: [], pendingDraft: null,
       lastMessageAt: new Date().toISOString(), status: 'PENDING'
